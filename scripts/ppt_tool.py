@@ -9,8 +9,8 @@ from pathlib import Path
 NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main", "p": "http://schemas.openxmlformats.org/presentationml/2006/main", "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
 CORE_KEYS = ("case_id", "mode", "status", "deck", "evidence_map", "rendering", "change_records", "sources", "uncertainty", "limits")
 COMMON_FONTS = {"arial", "calibri", "cambria", "times new roman", "helvetica", "simsun", "simhei", "microsoft yahei", "noto sans", "noto serif", "dejavu sans", "liberation sans"}
-NUM_UNIT_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:%|ms|mW|mV|W|s|Hz|nm|°C|℃|mA/cm2|×)\b")
-REF_RE = re.compile(r"\b(?:Fig\.?|Figure|Table|Tab\.)\s*[A-Za-z]?\d+(?:\.\d+)?[a-zA-Z]?\b")
+NUM_UNIT_RE = re.compile(r"(?<![\d.])\d+(?:\.\d+)?\s*(?:%|℃|°C|×|(?:ms|mW|mV|W|s|Hz|nm|KB|MB|GB|BLEU|F1|mA/cm2)\b)")
+REF_RE = re.compile(r"(?:\b(?:Fig\.?|Figure|Table|Tab\.)\s*[A-Za-z]?\d+(?:\.\d+)?[a-zA-Z]?|(?:图|表)\s*[A-Za-z]?\d+(?:\.\d+)?[a-zA-Z]?)")
 
 
 def _add_fonts(root: ET.Element, fonts: set[str]) -> None:
@@ -18,7 +18,6 @@ def _add_fonts(root: ET.Element, fonts: set[str]) -> None:
         tf = fn.attrib.get("typeface", "")
         if tf and not tf.startswith("+"):
             fonts.add(tf)
-
 
 def _norm_zip_target(base_dir: str, target: str) -> str:
     return posixpath.normpath(f"{base_dir}/{target}").lstrip("/")
@@ -45,6 +44,9 @@ def extract_contract_keys(case_data: dict) -> list[str]:
                 return [f["name"] if isinstance(f, dict) and "name" in f else str(f) for f in fields]
             if isinstance(fields, dict):
                 return list(fields.keys())
+            if isinstance(obj.get("properties"), dict):
+                req = obj.get("required")
+                return [str(x) for x in req] if isinstance(req, list) and req else list(obj["properties"].keys())
             return [k for k in obj.keys() if k not in ("description", "version", "type")]
         if isinstance(obj, list):
             return [f["name"] if isinstance(f, dict) and "name" in f else str(f) for f in obj]
@@ -164,9 +166,10 @@ def gather_sources(input_dir: Path) -> tuple[str, list[dict]]:
         else:
             continue
         texts.append(txt)
-        items.append({"file": rel.as_posix(), "pages": pages, "refs": sorted(set(REF_RE.findall(txt))), "numbers": sorted(set(NUM_UNIT_RE.findall(txt)))[:20]})
+        item = {"file": rel.as_posix(), "pages": pages, "char_count": len(txt.strip()), "refs": sorted(set(REF_RE.findall(txt))), "numbers": sorted(set(NUM_UNIT_RE.findall(txt)))[:20]}
+        if ext == ".pdf" and item["char_count"] < 50: item["scanned_or_empty"] = True
+        items.append(item)
     return "\n".join(texts), items
-
 
 def cmd_inspect(args: argparse.Namespace) -> int:
     in_dir, work_dir = Path(args.input), Path(args.work)
