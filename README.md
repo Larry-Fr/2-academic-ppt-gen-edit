@@ -1,29 +1,36 @@
-# 学术 PPT 生成与编辑 — 参赛 Skill 说明
+# 学术 PPT 生成与编辑 v4
 
-## 一、好任务（解决什么真实问题）
-- **真实痛点**：科研人员将论文/研究材料转为组会、开题、答辩或评审 PPT 时，核心难点在于结构取舍、保留模板母版、确保数值/图注与原文严格一致，以及多轮局部编辑时不破坏已有页面。
-- **基础 Agent 的常见短板**：无 Skill 大模型常整段搬运摘要、抄错数值或偷换单位、把相关性拔高为因果、遇到缺图时画假曲线、编辑起始稿时覆盖母版或误改保留页，且不经渲染校验直接交差。
-- **核心交付目标**：产出可编辑、保母版的 `.pptx` 演示稿、带四要素原文锚点的页级证据映射 `evidence_map`、逐页变更记录 `change_records`，以及真实渲染预览与诚实状态 `result.json`。
+## 好任务
 
-## 二、好作品（方案、流程与适用边界）
-- **核心设计思路**：采用“**双模态保母版工作流 + 单脚本渲染审计 + 聚焦 AI 语义复核**”轻量化外骨骼架构，仅在关键受力关节加固，严格控制指令体量与预算消耗。
-- **文件分工**：
-  - `SKILL.md`（31 行）：触发条件与 4 步核心执行流程（探底建档 → 双模态成稿 → 渲染硬审计 ≤2 轮 → 语义复核收口）。
-  - `FORMAT.md`：交付目录、`output_contract` 动态兼容规范、`result.json` 字段定义与异常标注规则。
-  - `scripts/ppt_tool.py`（≤300 行）：纯标准库核心微工具（`inspect` 递归扫描 PDF 锚点/母版/起始稿基线；`audit` 执行 LibreOffice+pdftoppm 渲染与分级检查，仅致命硬伤返回 `rc=1`，疑似溢出/缺字体/未复现数值出 `[WARN]`）。
-- **依赖与运行方式**：优先复用平台预装 `pdftotext`、`pdfinfo`、`pypdf`/`pdfplumber`、`soffice`、`pdftoppm`、`fc-list`；在 `/app/work` 暂存中间态，最终结果落盘 `/app/output/`。
-- **适用范围与已知限制**：适用于给定论文材料、模板与/或起始稿的学术 PPT 生成与定向编辑；遇到位图无法取数、缺图、缺失字体或渲染器受限时，诚实标注 `未报告`/`needs_review` 并以 `status: "partial"` 落盘，绝不编造。
+一场组会可能只有几分钟。听众要知道方法解决了什么、和谁比较、证据是否足以支持结论，以及结果在哪些条件下失效。讲者还需要在会前替换数据或调整顺序。本作品把可编辑页面、讲者备注、来源定位和修改记录放进同一套交付流程，支持新建汇报和定向修改旧稿。
 
-## 三、好效果（本地同输入对照证据）
-> 注：以下结果来自 **本地合成测试样例**（1 组生成正例 `local-pos-gen-001` + 1 组 5 重埋雷编辑反例 `local-neg-edit-002`）的 4 组独立端到端对照实验，**非官方隐藏案例结果**。
+## 好作品
 
-- **统一契约与审计通过率**：
-  - 无 Skill 基线：正例 `7 errors`（`rc=1`）、反例 `9 errors`（`rc=1`），均出现自造非法 `status`（如 `completed_with_render_limitation`）且大面积缺失 `mode`/`deck`/`evidence_map`/`rendering`/`change_records`/`limits` 等核心契约字段。
-  - 加载本 Skill：正例与反例均 **`0 errors`（`rc=0`）** 一次性通过审计，动态 `output_contract` 字段与标准契约字段 **100% 齐全**。
-- **事实保真与 5 重埋雷防御**：
-  - 正例无 Skill 基线在 Slide 4 自行派生原文未字面出现的差值 `27.5 ms`；加载 Skill 后实现 **0 未复现数值告警**，每条主张均附四要素原文锚点。
-  - 反例中准确纠正 `45 mW → 0.45 mW`、将“因果证明”收紧为相关性（`r=0.81, p=0.002`）、对未测的 `85°C 高温稳定性` 诚实标 `"未报告"`、对缺失 `Fig. 3` 拒绝画假图、原样保留第 4 页并如实标 `"partial"`。
-- **预算安全表现**：正例耗时内工具调用 **21 次**、反例 **18 次**，均远低于官方 64 次请求上限及 45 次（70%）安全线。
-- **版本迭代记录（v1 → v2 → v3）**：
-  - `v1 → v2`（Attempt `158215` 官方得分 `74.33/100`）：修复 OOXML 真实页序/隐藏页/`.rels` 备注错位与预览文件名冲突 2 项 P0 缺陷。
-  - `v2 → v3`：兼容标准 JSON Schema 型 `output_contract`（`properties`/`required`），修复 `NUM_UNIT_RE` 末尾 `\b` 漏检 `%`/`℃`/`×`/`BLEU`/`F1` 及中文数字截断问题，补充中文 `图/表` 识别与扫描件 `char_count`/`scanned_or_empty` 提示（`ppt_tool.py` 保持 298 行、`SKILL.md` 保持 31 行）。
+Agent 读取实际材料并使用原生 PowerPoint 对象成稿。工具提供模板与证据索引、页序与备注检查、渲染和结果核对。按题目给定的页数、时长和听众取舍内容，默认格式见 [FORMAT.md](FORMAT.md)，执行流程见 [SKILL.md](SKILL.md)。
+
+### 运行环境
+
+平台安装目录为 /skills/weekly-skill。脚本使用 Python 3.10 及以上标准库。自行复现可使用 Python 3.12，在虚拟环境执行 `python -m pip install python-pptx==1.0.2 Pillow pypdf pdfplumber`。成稿使用 python-pptx，Pillow 可加强 PNG 校验。Linux 上通过发行版软件包安装 libreoffice-impress、poppler-utils、fontconfig 和材料所需字体，确认 soffice、pdftoppm、pdftotext、fc-list 在 PATH。源模板、起始稿、数据和图片来自当次授权输入，无需作者的本地文件。扫描件可能需要额外 OCR。
+
+### 最小调用示例（虚构输入与示意输出）
+
+在 /input 放入 template.pptx、paper.pdf、task.md 及以下 case.json。示例任务为面向同组研究者的两分钟方法比较，要求讲清对照条件和局限。
+
+```json
+{"case_id":"demo","audience":"组会","time_minutes":2,"max_slides":3,"template":"template.pptx"}
+```
+
+加载 Skill 后让 Agent 根据上述材料制作汇报。先运行第一条命令。Agent 按报告中的真实版式创建问题页、可编辑比较表页和边界页，填写证据及备注，保存 slides.pptx 和 result.json，再运行第二条命令。
+
+```sh
+python3 /skills/weekly-skill/scripts/ppt_tool.py inspect --input /input --work /app/work
+python3 /skills/weekly-skill/scripts/ppt_tool.py audit --input /input --work /app/work --output /app/output --sync-rendering
+```
+
+示意输出为 /app/output 下的可编辑稿、result.json、preview/preview.pdf 和三张逐页 PNG。若三页均可见且完整导出，rendering 片段示例为 `{"checked":true,"page_counts":{"pptx":3,"pdf":3,"png":3}}`。自定义契约由 Agent 依据 audit_report.json 回填允许的字段。保存输入版本、运行命令和修改记录，交付前保留上一版至工作目录，回滚时恢复同版稿件和 JSON 并重新渲染。
+
+## 好效果
+
+本地使用相同的合成输入运行 14 项定向回归，v3 通过 2 项，v4 通过 14 项。测试专门覆盖已知缺口与新增接口，包括封闭契约、可选字段、指定文件名、旧预览隔离、保留页换图与改备注、正常另存及历史回归。该结果只说明这些行为得到验证，不能推算官方分数或模型效率。
+
+另用 PowerPoint 导出含可编辑表格、图片和备注的合成稿，PDF 文本保留表头及 94.6%。本地渲染接口回归使用模拟转换器，尚未实测 Linux 下的 LibreOffice 与 Poppler 组合。保护检查比较文字、备注、隐藏状态和嵌入图片，重新编码可能触发差异，无法覆盖全部动画与样式。页数一致也不能证明科学结论正确或排版无误。
