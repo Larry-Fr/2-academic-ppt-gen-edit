@@ -2,7 +2,7 @@
 """轻量学术 PPT 探底与渲染审计微工具（纯标准库核心 + 按需调用预装工具）。"""
 from __future__ import annotations
 
-import tempfile, argparse, hashlib, json, posixpath, re, shutil, subprocess, sys, zipfile
+import tempfile, argparse, hashlib, json, posixpath, re, shutil, subprocess, zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -51,7 +51,7 @@ def inspect_pptx_ooxml(pptx_path: Path) -> dict:
     if not pptx_path.is_file(): return info
     try:
         with zipfile.ZipFile(pptx_path, "r") as zf:
-            names = zf.namelist()
+            names = set(zf.namelist())
             doc = "ppt/presentation.xml"
             slide_files = ordered(zf,doc,"sldId")
             master_files = ordered(zf,doc,"sldMasterId") if doc in names else []
@@ -100,10 +100,9 @@ def extract_pdf_text(pdf_path: Path) -> tuple[str, int]:
     try:
         import pypdf
         r = pypdf.PdfReader(str(pdf_path))
-        return "\n".join(p.extract_text() or "" for p in r.pages), len(r.pages)
+        return "\f".join(p.extract_text() or "" for p in r.pages), len(r.pages)
     except Exception:
         pass
-
     raw = pdf_path.read_bytes().decode("latin1", errors="ignore")
     pages = max(1, len(re.findall(r"/Type\s*/Page\b", raw)))
     chunks = [m.group(1).replace(r"\(", "(").replace(r"\)", ")").replace(r"\\", "\\") for m in re.finditer(r"\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj", raw)]
@@ -119,43 +118,53 @@ def check_missing_fonts(fonts: list[str]) -> list[str]:
     return None  # unknown without fontconfig
 
 def _find_pptx(input_dir: Path, case_data: dict, keys: tuple[str, ...], kw: str) -> Path | None:
-    for k in keys:
-        val = case_data.get(k)
-        if isinstance(val, str) and val.strip():
-            cand = Path(val) if Path(val).is_absolute() else (input_dir / val)
-            if cand.exists():
-                return cand
+    for val in map(case_data.get,keys):
+        if isinstance(val,str) and val.strip() and (input_dir / val).is_file(): return input_dir / val
     return next((p for p in sorted(input_dir.rglob("*.pptx")) if not any(part.startswith(".") for part in p.relative_to(input_dir).parts) and kw in p.name.lower()), None)
 
-def gather_sources(input_dir: Path) -> tuple[str, list[dict]]:
-    texts, items = [], []
+def source_pdf(path, work):
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    cache = work / f".source-v1-{digest}.json"
+    try:
+        text, pages = json.loads(cache.read_text(encoding="utf8"))
+        if isinstance(text,str) and isinstance(pages,int) and pages>0: return text, pages, cache.name
+    except (OSError, ValueError, TypeError):
+        pass
+    text, pages = extract_pdf_text(path)
+    if not text.strip(): return text, pages, None
+    try:
+        cache.write_text(json.dumps([text,pages],ensure_ascii=False),encoding="utf8")
+        return text, pages, cache.name
+    except OSError:
+        return text, pages, None
+
+def gather_sources(input_dir, work, inspect=False):
+    tokens, items = set(), []
     for p in sorted(input_dir.rglob("*")):
-        if not p.is_file():
+        rel, ext = p.relative_to(input_dir), p.suffix.lower()
+        if p.name=="task.md" or ext not in (".pdf",".txt",".md") or not p.is_file() or any(x.startswith(".") for x in rel.parts): continue
+        txt, pages, cache = source_pdf(p,work) if ext==".pdf" else (p.read_text(encoding="utf8",errors="ignore"),1,None)
+        nums = set(NUM_UNIT_RE.findall(txt))
+        if not inspect:
+            tokens.update("".join(n.split()) for n in nums)
             continue
-        rel = p.relative_to(input_dir)
-        if any(part.startswith(".") for part in rel.parts):
-            continue
-        ext = p.suffix.lower()
-        if ext == ".pdf":
-            txt, pages = extract_pdf_text(p)
-        elif ext in (".txt", ".md") and p.name != "task.md":
-            txt, pages = p.read_text(encoding="utf-8", errors="ignore"), 1
-        else:
-            continue
-        texts.append(txt)
-        item = {"file": rel.as_posix(), "pages": pages, "char_count": len(txt.strip()), "refs": sorted(set(REF_RE.findall(txt))), "numbers": sorted(set(NUM_UNIT_RE.findall(txt)))[:20]}
-        if ext == ".pdf" and item["char_count"] < 50: item["scanned_or_empty"] = True
+        item = dict(file=rel.as_posix(),pages=pages,char_count=len(txt.strip()),refs=sorted(set(REF_RE.findall(txt))),numbers=sorted(nums)[:20])
+        if cache: item["text_cache"] = cache
+        if ext==".pdf" and item["char_count"] < 50: item["scanned_or_empty"] = True
         items.append(item)
-    return "\n".join(texts), items
+    return items if inspect else tokens
+
+def read_case(folder):
+    path = folder / "case.json"
+    return json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
 
 def cmd_inspect(args: argparse.Namespace) -> int:
     in_dir, work_dir = Path(args.input), Path(args.work)
     work_dir.mkdir(parents=True, exist_ok=True)
-    case_path = in_dir / "case.json"
-    case_data = json.loads(case_path.read_text(encoding="utf-8-sig")) if case_path.exists() else {}
+    case_data = read_case(in_dir)
     start_path = _find_pptx(in_dir, case_data, ("starting_deck", "initial_deck", "draft_pptx", "source_deck"), "starting")
     tpl_path = _find_pptx(in_dir, case_data, ("template", "template_pptx", "master_template"), "template")
-    _, src_items = gather_sources(in_dir)
+    src_items = gather_sources(in_dir,work_dir,inspect=True)
     tpl_info = inspect_pptx_ooxml(tpl_path) if tpl_path else None
     start_info = inspect_pptx_ooxml(start_path) if start_path else None
     fonts = sorted(set((tpl_info["fonts"] if tpl_info else []) + (start_info["fonts"] if start_info else [])))
@@ -172,21 +181,16 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 def cmd_audit(args: argparse.Namespace) -> int:
     in_dir, out_dir, work_dir = Path(args.input), Path(args.output), Path(args.work)
     work_dir.mkdir(parents=True, exist_ok=True)
-    case_data = json.loads((in_dir / "case.json").read_text(encoding="utf-8-sig")) if (in_dir / "case.json").exists() else {}
+    case_data = read_case(in_dir)
     errors, warns = [], []
 
     res_path, res = out_dir / "result.json", {}
-    if not res_path.exists():
-        errors.append("缺少 /app/output/result.json")
-    else:
-        try:
-            res = json.loads(res_path.read_text(encoding="utf-8-sig"))
-        except Exception as exc:
-            errors.append(f"result.json 非合法 JSON: {exc}")
+    try:
+        res = json.loads(res_path.read_text(encoding="utf-8-sig"))
+    except (OSError,ValueError) as exc:
+        errors.append(f"无法读取 result.json: {exc}")
     custom = bool(contract(case_data))
-    if not isinstance(res,dict):
-        errors.append("result.json must be an object")
-        res = {}
+    if not isinstance(res,dict): res = {}
     if not res or case_data.get("case_id") and res.get("case_id") != case_data["case_id"]: errors.append("case_id missing or mismatched")
     if not custom and res.get("status") not in ("success","partial","failed"): errors.append("invalid status")
     keys = extract_contract_keys(case_data) if custom else CORE_KEYS
@@ -196,8 +200,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
     if not name and not pptx_path.exists() and len(list(out_dir.glob("*.pptx"))) == 1: pptx_path = next(out_dir.glob("*.pptx"))
     if not pptx_path.resolve().is_relative_to(out_dir.resolve()): return 1
     ppt_info = inspect_pptx_ooxml(pptx_path)
-    if not ppt_info["valid"]:
-        errors.append(f"PPTX 无效或无法打开: {pptx_path.name}")
+    if not ppt_info["valid"]: errors.append(f"PPTX 无效或无法打开: {pptx_path.name}")
     if str(case_data.get("max_slides")).isdigit() and ppt_info["slide_count"] > int(case_data["max_slides"]):
         errors.append(f"页数超限: {ppt_info['slide_count']} > max_slides={case_data['max_slides']}")
 
@@ -260,8 +263,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
                 expected = measured[k] if k=="png_paths" else [measured[k]]
                 if not isinstance(values,list) or [str(v).removeprefix("/app/output/") for v in values] != expected: errors.append(f"invalid rendering.{k}")
     missing_f = check_missing_fonts(ppt_info["fonts"])
-    if missing_f:
-        warns.append(f"检测到系统可能缺失字体: {missing_f}（请确认渲染回退并在 uncertainty/rendering 中记录）")
+    if missing_f: warns.append(f"检测到系统可能缺失字体: {missing_f}（请确认渲染回退并在 uncertainty/rendering 中记录）")
 
     start_path = _find_pptx(in_dir, case_data, ("starting_deck", "initial_deck", "draft_pptx", "source_deck"), "starting")
     if case_data.get("preserve_slides") and not start_path: errors.append("missing starting deck for preservation")
@@ -272,11 +274,11 @@ def cmd_audit(args: argparse.Namespace) -> int:
             if idx not in out_slides or idx not in base_slides or out_slides[idx]["protected"] != base_slides[idx]["protected"]:
                 errors.append(f"保留页 Slide {idx} 被修改或删除")
 
-    src_text, _ = gather_sources(in_dir)
+    tokens = gather_sources(in_dir,work_dir)
     for s in ppt_info["slides"]:
         if s["char_count"] > 900 or s["para_count"] > 10 and not s.get("tables"): warns.append(f"Slide {s['index']} 文本偏密 ({s['char_count']} chars, {s['para_count']} paras)，疑似排版溢出")
         if s["index"] > 1 and not s["has_notes"]: warns.append(f"Slide {s['index']} 缺少演讲备注")
-        warns.extend(f"Slide {s['index']} 数值 '{num}' 未在源文本字面复现，请核对" for num in s["numbers"] if num not in src_text)
+        warns.extend(f"Slide {s['index']} 数值 '{num}' 未在源文本字面复现，请核对" for num in dict.fromkeys(s["numbers"]) if "".join(num.split()) not in tokens)
 
     report = {"errors": errors, "warnings": warns, "pptx": ppt_info, "render": {**measured, "renderer_ok": renderer_ok, "pdf_file": pdf_file_out, "png_files": png_files_out, "pdf_pages": pdf_pages, "png_count": png_count}}
     (work_dir / "audit_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -295,5 +297,4 @@ def main() -> int:
     args = ap.parse_args()
     return cmd_inspect(args) if args.cmd == "inspect" else cmd_audit(args)
 
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == "__main__": raise SystemExit(main())
