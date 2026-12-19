@@ -6,10 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from reportlab.pdfgen.canvas import Canvas
-
 sys.path.insert(0, str((Path(__file__).resolve().parents[1] / 'scripts').resolve()))
 if Path('.tmp/libs').is_dir(): sys.path.insert(0, str(Path('.tmp/libs').resolve()))
+from reportlab.pdfgen.canvas import Canvas
 from evidence import lookup
 
 
