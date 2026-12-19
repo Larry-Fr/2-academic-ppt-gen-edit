@@ -1,4 +1,4 @@
-# 学术 PPT 生成与编辑 v5
+# 学术 PPT 生成与编辑 v6
 
 ## 好任务
 
@@ -41,4 +41,8 @@ python3 /skills/weekly-skill/scripts/ppt_tool.py audit --input /input --work /ap
 
 本地自动化以模拟转换器测试导出接口，未实测 Linux 的 LibreOffice 与 Poppler 组合。保留页检查覆盖文字、备注、隐藏状态和嵌入图像，无法覆盖全部位置、样式和动画。页数一致不能证明科学结论正确或版式无误。
 
-[本地回归与复现方法](tests/README.md)。比赛包仅含五个 Skill 文件，测试和开发记录独立保存。
+[本地回归与复现方法](tests/README.md)。比赛包仅含六个 Skill 文件，测试和开发记录独立保存。
+
+## V6 可选证据定位
+
+V6 保留短入口和原有 inspect、audit 命令，新增按需加载的 scripts/evidence.py。它从论文 PDF 缓存中定位图注和带坐标的简单表格，保留空单元格、单位和原始精度。复杂表头、扫描件和歧义符号会返回待复核上下文。成稿脚本可将同一组行数据复用到原生表格、讲稿和 evidence_map，减少重复抄录。
